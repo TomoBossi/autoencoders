@@ -9,15 +9,30 @@ const CONSTANTS = {
   LIGHT_BASE_COLOR: 150,
   LIGHT_HIGHLIGHT_COLOR: 90,
   LIGHT_FOCUS_COLOR: 20,
+  PALETTE: {
+    0: [76, 114, 176],
+    1: [221, 132, 82],
+    2: [85, 168, 104],
+    3: [196, 78, 82],
+    4: [129, 114, 179],
+    5: [147, 120, 96],
+    6: [218, 139, 195],
+    7: [140, 140, 140],
+    8: [204, 185, 116],
+    9: [100, 181, 205],
+  },
 };
 
 let state = {
   architecture: "ae",
   prevArchitecture: "ae",
+  shownArchitecture: "ae",
   epoch: 0,
   prevEpoch: 0,
+  shownEpoch: 0,
   epochs: 0,
   layerSizes: [],
+  showTestSet: true,
   mode: "dark",
   bgColor: CONSTANTS.DARK_BG_COLOR,
   baseColor: CONSTANTS.DARK_BASE_COLOR,
@@ -25,6 +40,8 @@ let state = {
   focusColor: CONSTANTS.DARK_FOCUS_COLOR,
   hover: false,
   scale: 1,
+  code: null,
+  keyboardPress: null,
 };
 
 let info = {};
@@ -37,6 +54,7 @@ let labels = null
 let modeToggleSwitch = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
 let architectureToggleButton = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
 let testSetToggleButton = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
+let embeddingContainer = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
 let lossPlotContainer = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
 let accPlotContainer = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
 let epochSliderContainer = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
@@ -94,6 +112,7 @@ async function preload_info() {
   state.epochs = info.epochs;
   state.epoch = state.epochs;
   state.prevEpoch = state.epochs;
+  state.shownEpoch = state.epochs;
   state.layerSizes = info.layer_sizes;
 }
 
@@ -125,21 +144,26 @@ async function preload_labels() {
 }
 
 async function setup() {
-  textFont("Courier New");
+  loadingAnimation();
+  state.scale = windowWidth/80;
+  createCanvas(0.985*windowWidth, 37.5*state.scale);
+  textFont("IBM Plex Mono");
   smooth();
   frameRate(60);
-  state.scale = windowWidth/80;
-  createCanvas(0.985*windowWidth, 30*state.scale);
   updateColors();
 
   await preload_export();
 
   modeToggleSwitch = {pos: {x: width - state.scale, y: 2*state.scale}, size: {w: 2*state.scale, h: 2*state.scale}};
-  architectureToggleButton = {pos: {x: 1.5*state.scale, y: 1.5*state.scale}, size: {w: 0, h: 1.5*state.scale}};
-  testSetToggleButton = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
-  lossPlotContainer = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
-  accPlotContainer = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
-  epochSliderContainer = {pos: {x: width - 30*state.scale, y: 1.5*state.scale}, size: {w: 25*state.scale, h: state.scale}};
+  architectureToggleButton = {pos: {x: 1.5*state.scale, y: 1.25*state.scale}, size: {w: 0, h: 1.5*state.scale}};
+  testSetToggleButton = {pos: {x: 24*state.scale, y: 1.25*state.scale}, size: {w: 8.5*state.scale, h: 1.5*state.scale}};
+  embeddingContainer = {pos: {x: 1.5*state.scale, y: 4*state.scale}, size: {w: 31*state.scale, h: 31*state.scale}};
+  lossPlotContainer = {pos: {x: 57*state.scale, y: 4*state.scale}, size: {w: 21*state.scale, h: 17*state.scale}};
+  accPlotContainer = {pos: {x: 57*state.scale, y: 22*state.scale}, size: {w: 21*state.scale, h: 13*state.scale}};
+  decodedContainer = {pos: {x: 35.25*state.scale, y: 16*state.scale}, size: {w: 19*state.scale, h: 19*state.scale}};
+  encodedContainer = {pos: {x: 45.25*state.scale, y: 4*state.scale}, size: {w: 9*state.scale, h: 9*state.scale}};
+  closestContainer = {pos: {x: 35.25*state.scale, y: 4*state.scale}, size: {w: 9*state.scale, h: 9*state.scale}};
+  epochSliderContainer = {pos: {x: width - 13.1*state.scale, y: 1.5*state.scale}, size: {w: 9*state.scale, h: state.scale}};
   epochSliderStepSize = epochSliderContainer.size.w/state.epochs;
 
   fontSize = state.scale;
@@ -151,6 +175,8 @@ function draw() {
   if (state.architecture != state.prevArchitecture || state.epoch != state.prevEpoch) {
     preload_embeddings(state.architecture, state.epoch);
     preload_grid(state.architecture, state.epoch);
+    state.shownArchitecture = state.architecture;
+    state.shownEpoch = state.epoch;
     state.prevArchitecture = state.architecture;
     state.prevEpoch = state.epoch;
   }
@@ -159,7 +185,14 @@ function draw() {
   background(state.bgColor);
   drawModeToggleSwitch();
   drawArchitectureToggleButton();
+  drawButton(testSetToggleButton, state.showTestSet ? "HIDE TEST SET" : "SHOW TEST SET");
   drawEpochSlider();
+  drawEmbeddingSpace();
+  drawEncoded();
+  drawDecoded();
+  drawClosest();
+  drawLossPlot();
+  drawAccPlot();
 }
 
 function mouseHover(element) {
@@ -190,16 +223,27 @@ function mouseClicked() {
   } else if (mouseHoverModeToggleSwitch()) {
     modeToggle();
   } else if (mouseHover(epochSliderContainer)) {
-    updateEpoch(seekEpoch())
+    updateEpoch(seekEpoch());
+  } else if (mouseHover(testSetToggleButton)) {
+    showTestSetToggle();
   }
 }
 
 function checkKeyboard() {
-  if (keyIsDown("ArrowLeft") && frameCount%10 == 0) {
-    decreaseEpoch();
-  } else if (keyIsDown("ArrowRight") && frameCount%10 == 0) {
+  if (keyIsDown("ArrowRight") && (state.keyboardPress === null || (frameCount - state.keyboardPress)%10 == 0)) {
     increaseEpoch();
+    state.keyboardPress = frameCount;
+  } else if (keyIsDown("ArrowLeft") && (state.keyboardPress === null || (frameCount - state.keyboardPress)%10 == 0)) {
+    decreaseEpoch();
+    state.keyboardPress = frameCount;
+  } 
+  if (!keyIsDown("ArrowLeft") && !keyIsDown("ArrowRight")) {
+    state.keyboardPress = null;
   }
+}
+
+function showTestSetToggle() {
+  state.showTestSet = !state.showTestSet;
 }
 
 function architectureToggle() {
@@ -237,6 +281,96 @@ function updateColors() {
   document.body.style.backgroundColor = `rgb(${state.bgColor},${state.bgColor},${state.bgColor})`;
 }
 
+function drawEmbeddingSpace() {
+  let hover = mouseHover(embeddingContainer);
+  strokeWeight(strokeSize);
+  stroke(hover ? state.highlightColor : state.baseColor);
+  noFill();
+  let xLowLabel = "...";
+  let xHighLabel = "...";
+  let yLowLabel = "...";
+  let yHighLabel = "...";
+  if ("img" in grid[state.shownArchitecture][state.shownEpoch]) {
+    image(grid[state.shownArchitecture][state.shownEpoch].img, embeddingContainer.pos.x, embeddingContainer.pos.y, embeddingContainer.size.w, embeddingContainer.size.h);
+    xLowLabel = grid[state.shownArchitecture][state.shownEpoch].info.low[0].toFixed(2);
+    xHighLabel = grid[state.shownArchitecture][state.shownEpoch].info.high[0].toFixed(2);
+    yLowLabel = grid[state.shownArchitecture][state.shownEpoch].info.low[1].toFixed(2);
+    yHighLabel = grid[state.shownArchitecture][state.shownEpoch].info.high[1].toFixed(2);
+  }
+  rect(embeddingContainer.pos.x, embeddingContainer.pos.y, embeddingContainer.size.w, embeddingContainer.size.h);
+  noStroke();
+  textStyle("bold");
+  fill(state.highlightColor);
+  textSize(fontSize/1.5);
+  textAlign("left", "center");
+  text(xLowLabel, embeddingContainer.pos.x - 0.2*state.scale, embeddingContainer.pos.y + embeddingContainer.size.h + state.scale/1.5);
+  textAlign("right", "center");
+  text(xHighLabel, embeddingContainer.pos.x + embeddingContainer.size.w + 0.1*state.scale, embeddingContainer.pos.y + embeddingContainer.size.h + state.scale/1.5);
+  push();
+  translate(embeddingContainer.pos.x + embeddingContainer.size.w + 0.6*state.scale, embeddingContainer.pos.y + embeddingContainer.size.h + 0.2*state.scale);
+  rotate(-PI/2);
+  textAlign("left", "center");
+  text(yLowLabel, 0, 0);
+  textAlign("right", "center");
+  translate(embeddingContainer.size.h + 0.2*state.scale, 0)
+  text(yHighLabel, 0, 0);
+  pop();
+}
+
+function drawClosest() {
+  strokeWeight(strokeSize);
+  stroke(state.baseColor);
+  noFill();
+  rect(closestContainer.pos.x, closestContainer.pos.y, closestContainer.size.w, closestContainer.size.h);
+  noStroke();
+  textStyle("bold");
+  fill(state.highlightColor);
+  textSize(fontSize);
+  textAlign("left", "center");
+  text("CLOSEST REAL", closestContainer.pos.x - 0.2*state.scale, closestContainer.pos.y - 2*state.scale);
+}
+
+function drawEncoded() {
+  let hover = mouseHover(encodedContainer);
+  strokeWeight(strokeSize);
+  stroke(hover ? state.highlightColor : state.baseColor);
+  fill(CONSTANTS.DARK_BG_COLOR);
+  rect(encodedContainer.pos.x, encodedContainer.pos.y, encodedContainer.size.w, encodedContainer.size.h);
+  noStroke();
+  textStyle("bold");
+  fill(state.highlightColor);
+  textSize(fontSize);
+  textAlign("left", "center");
+  text("INPUT", encodedContainer.pos.x - 0.2*state.scale, encodedContainer.pos.y - 2*state.scale);
+}
+
+function drawDecoded() {
+  strokeWeight(strokeSize);
+  stroke(state.baseColor);
+  noFill();
+  rect(decodedContainer.pos.x, decodedContainer.pos.y, decodedContainer.size.w, decodedContainer.size.h);
+  noStroke();
+  textStyle("bold");
+  fill(state.highlightColor);
+  textSize(fontSize);
+  textAlign("left", "center");
+  text("OUTPUT", decodedContainer.pos.x - 0.2*state.scale, decodedContainer.pos.y - state.scale);
+}
+
+function drawLossPlot() {
+  strokeWeight(strokeSize);
+  stroke(state.baseColor);
+  noFill();
+  rect(lossPlotContainer.pos.x, lossPlotContainer.pos.y, lossPlotContainer.size.w, lossPlotContainer.size.h);
+}
+
+function drawAccPlot() {
+  strokeWeight(strokeSize);
+  stroke(state.baseColor);
+  noFill();
+  rect(accPlotContainer.pos.x, accPlotContainer.pos.y, accPlotContainer.size.w, accPlotContainer.size.h);
+}
+
 function drawEpochSlider() {
   let hover = mouseHover(epochSliderContainer);
   strokeWeight(1.25*strokeSize);
@@ -247,27 +381,28 @@ function drawEpochSlider() {
   ellipse(epochSliderContainer.pos.x + epochSliderStepSize*state.epoch, epochSliderContainer.pos.y + epochSliderContainer.size.h/2, 0.7*state.scale);
   noStroke();
   textStyle("bold");
-  fill(state.baseColor);
+  fill(state.highlightColor);
   textSize(fontSize);
   textAlign("right", "center");
-  text(`EPOCH ${String(state.epoch).padStart(String(state.epochs).length, "0")} / ${state.epochs}`, epochSliderContainer.pos.x - state.scale, epochSliderContainer.pos.y + epochSliderContainer.size.h/2 + 0.1*state.scale);
+  text(`EPOCH ${String(state.epoch).padStart(String(state.epochs).length, "0")} / ${state.epochs}`, epochSliderContainer.pos.x - state.scale, epochSliderContainer.pos.y + epochSliderContainer.size.h/2);
 }
 
 function drawButton(button, label) {
   let hover = mouseHover(button);
   strokeWeight(strokeSize);
   stroke(hover ? state.focusColor : state.baseColor);
+  noFill();
   rect(button.pos.x, button.pos.y, button.size.w, button.size.h);
   noStroke();
   textStyle("bold");
   fill(hover ? state.focusColor : state.highlightColor);
   textSize(fontSize);
   textAlign("center", "center");
-  text(label, button.pos.x + button.size.w/2, button.pos.y + button.size.h/2 + 0.1*state.scale);
+  text(label, button.pos.x + button.size.w/2, button.pos.y + button.size.h/2);
 }
 
 function drawArchitectureToggleButton() {
-  architectureToggleButton.size.w = state.architecture == "ae" ? 9*state.scale : 16*state.scale;
+  architectureToggleButton.size.w = state.architecture == "ae" ? 7.25*state.scale : 14.5*state.scale;
   drawButton(architectureToggleButton, state.architecture == "ae" ? "AUTOENCODER" : "VARIATIONAL AUTOENCODER");
 }
 

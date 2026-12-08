@@ -44,8 +44,10 @@ let state = {
   code: null,
   keyboardHeldFrame: null,
   closest: null,
+  closestLabel: null,
   decoded: null,
-  encoded: null,
+  encoded: Array(28*28).fill(0),
+  erasing: false,
 };
 
 let info = {};
@@ -179,7 +181,6 @@ async function setup() {
 }
 
 function draw() {
-  checkMouse();
   checkKeyboard();
   if (state.architecture != state.prevArchitecture || state.epoch != state.prevEpoch) {
     preload_embeddings(state.architecture, state.epoch);
@@ -191,8 +192,9 @@ function draw() {
     // TODO flag pending update and update these on following frames as embeddings, grids, and models finish loading
     state.code = null;
     state.closest = null;
+    state.closestLabel = null;
     state.decoded = null;
-    state.encoded = null;
+    state.encoded = Array(28*28).fill(0);
   }
   cursor("");
   state.hover = false;
@@ -207,6 +209,7 @@ function draw() {
   drawClosest();
   drawLossPlot();
   drawAccPlot();
+  checkMouse();
 }
 
 function mouseHover(element) {
@@ -240,15 +243,68 @@ function mouseClicked() {
     updateEpoch(seekEpoch());
   } else if (mouseHover(testSetToggleButton)) {
     showTestSetToggle();
-  } else if (mouseHover(embeddingContainer)) {
-    updateCodeOnMousePos();
   }
 }
 
 function checkMouse() {
-  if (mouseIsPressed && mouseHover(embeddingContainer)) {
-    updateCodeOnMousePos();
+  if (mouseIsPressed) {
+    if (mouseHover(embeddingContainer)) {
+      updateCodeOnMousePos();
+    } else if (mouseHover(encodedContainer)) {
+      noFill();
+      strokeWeight(strokeSize/2);
+      if (state.erasing) {
+        stroke(255, 0, 0);
+        ellipse(mouseX, mouseY, 2*state.scale);
+        eraseEncoded();
+      } else {
+        stroke(0, 0, 255);
+        ellipse(mouseX, mouseY, 0.75*state.scale);
+        paintEncoded();
+      }
+    }
   }
+}
+
+function editEncoded(distance, value) {
+  const before = [...state.encoded];
+  const x = mouseX - encodedContainer.pos.x;
+  const y = mouseY - encodedContainer.pos.y;
+  const w = encodedContainer.size.w/28;
+  const h = encodedContainer.size.h/28;
+  for (let i = 0; i < 28*28; i++) {
+    const row = int(i/28);
+    const column = i%28;
+    const rowCenter = (0.5 + column)*w;
+    const columnCenter = (0.5 + row)*h;
+    const d = sqrt(sq(rowCenter - x) + sq(columnCenter - y));
+    if (d < distance) {
+      state.encoded[i] = value;
+    }
+  }
+  if (!isEqual(before, state.encoded)) {
+    updateCodeOnEncodedEdit();
+  }
+}
+
+function paintEncoded() {
+  editEncoded(0.3*state.scale, 1);
+}
+
+function eraseEncoded() {
+  editEncoded(state.scale, 0);
+}
+
+function isEqual(array1, array2) {
+  if (array1.length != array2.length) {
+    return false;
+  }
+  for (let i = 0; i < array1.length; i++) {
+    if (array1[i] != array2[i]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function updateCodeOnMousePos() {
@@ -265,7 +321,31 @@ function updateCodeOnMousePos() {
       state.code = {x: embeddingX, y: embeddingY};
       updateDecoded();
       updateClosest();
+      state.encoded = Array(28*28).fill(0);
     }
+  }
+}
+
+function updateCodeOnEncodedEdit() {
+  let data = false;
+  for (let i = 0; i < state.encoded.length; i++) {
+    if (state.encoded[i] != 0) {
+      data = true;
+      break;
+    }
+  }
+  if (data) {
+    const encoded = encode(mnistPreprocess(state.encoded));
+    if (encoded) {
+      state.code = {x: encoded[0], y: encoded[1]};
+      updateDecoded();
+      updateClosest();
+    }
+  } else {
+    state.code = null;
+    state.closest = null;
+    state.closestLabel = null;
+    state.decoded = null;
   }
 }
 
@@ -277,7 +357,7 @@ function updateClosest() {
       const j = int(i/2);
       const embeddingX = embeddings[state.shownArchitecture][state.shownEpoch][i];
       const embeddingY = embeddings[state.shownArchitecture][state.shownEpoch][i + 1];
-      const d = sq(state.code.x - embeddingX) + sq(state.code.y - embeddingY)
+      const d = sq(state.code.x - embeddingX) + sq(state.code.y - embeddingY);
       if (dClosest === null || d < dClosest) {
         dClosest = d;
         iClosest = j;
@@ -295,6 +375,7 @@ function updateClosest() {
     }
     img.updatePixels();
     state.closest = img;
+    state.closestLabel = labels[iClosest];
   }
 }
 
@@ -308,6 +389,11 @@ function checkKeyboard() {
   } 
   if (!keyIsDown("ArrowLeft") && !keyIsDown("ArrowRight")) {
     state.keyboardHeldFrame = null;
+  }
+  if (keyIsDown("Shift")) {
+    state.erasing = true;
+  } else {
+    state.erasing = false;
   }
 }
 
@@ -533,6 +619,9 @@ function drawTestSet() {
 }
 
 function drawClosest() {
+  noStroke();
+  fill(CONSTANTS.DARK_BG_COLOR);
+  rect(closestContainer.pos.x, closestContainer.pos.y, closestContainer.size.w, closestContainer.size.h);
   if (state.code !== null && state.closest !== null) {
     image(state.closest, closestContainer.pos.x, closestContainer.pos.y, closestContainer.size.w, closestContainer.size.h);
   }
@@ -546,13 +635,30 @@ function drawClosest() {
   textSize(fontSize);
   textAlign("left", "center");
   text("CLOSEST REAL", closestContainer.pos.x - 0.2*state.scale, closestContainer.pos.y - 2*state.scale);
+  if (state.closestLabel !== null) {
+    textSize(fontSize/1.5);
+    text(`LABEL: ${state.closestLabel}`, closestContainer.pos.x - 0.15*state.scale, closestContainer.pos.y + closestContainer.size.h + state.scale/1.5);
+  }
 }
 
 function drawEncoded() {
   let hover = mouseHover(encodedContainer);
+  noStroke();
+  fill(CONSTANTS.DARK_BG_COLOR);
+  rect(encodedContainer.pos.x, encodedContainer.pos.y, encodedContainer.size.w, encodedContainer.size.h);
+  fill(CONSTANTS.LIGHT_BG_COLOR);
+  const w = encodedContainer.size.w/28;
+  const h = encodedContainer.size.h/28;
+  for (let i = 0; i < 28*28; i++) {
+    if (state.encoded[i]) {
+      const row = int(i/28);
+      const column = i%28;
+      rect(encodedContainer.pos.x + column*w, encodedContainer.pos.y + row*h, w, h);
+    }
+  }
   strokeWeight(strokeSize);
   stroke(hover ? state.highlightColor : state.baseColor);
-  fill(CONSTANTS.DARK_BG_COLOR);
+  noFill();
   rect(encodedContainer.pos.x, encodedContainer.pos.y, encodedContainer.size.w, encodedContainer.size.h);
   noStroke();
   textStyle("bold");
@@ -561,13 +667,15 @@ function drawEncoded() {
   textAlign("left", "center");
   text("INPUT", encodedContainer.pos.x - 0.2*state.scale, encodedContainer.pos.y - 2*state.scale);
   textSize(fontSize/1.5);
-  text("L DRAW", encodedContainer.pos.x - 0.15*state.scale, encodedContainer.pos.y + encodedContainer.size.h + state.scale/1.5);
+  text("LMB DRAW", encodedContainer.pos.x - 0.15*state.scale, encodedContainer.pos.y + encodedContainer.size.h + state.scale/1.5);
   textAlign("right", "center");
-  text("R ERASE", encodedContainer.pos.x + encodedContainer.size.w + 0.15*state.scale, encodedContainer.pos.y + encodedContainer.size.h + state.scale/1.5);
-
+  text("+ SHIFT ERASE", encodedContainer.pos.x + encodedContainer.size.w + 0.15*state.scale, encodedContainer.pos.y + encodedContainer.size.h + state.scale/1.5);
 }
 
 function drawDecoded() {
+  noStroke();
+  fill(CONSTANTS.DARK_BG_COLOR);
+  rect(decodedContainer.pos.x, decodedContainer.pos.y, decodedContainer.size.w, decodedContainer.size.h);
   if (state.code !== null && state.decoded !== null) {
     image(state.decoded, decodedContainer.pos.x, decodedContainer.pos.y, decodedContainer.size.w, decodedContainer.size.h);
   }
@@ -658,4 +766,175 @@ function drawModeToggleSwitch() {
     fill(CONSTANTS.LIGHT_BG_COLOR);
     ellipse(modeToggleSwitch.pos.x+modeToggleSwitch.size.w/12, modeToggleSwitch.pos.y, modeToggleSwitch.size.h*0.6/2.5);
   }
+}
+
+function mnistPreprocess(input) {
+  return flatten(fromImage(blurImage(toImage(center(resize(trim(reshape(input, 28, 28), 0), 20, 20), 28, 28)), 1)));
+}
+
+function fromImage(img) {
+  let output = [];
+  img.loadPixels();
+  for (let i = 0; i < img.height; i++) {
+    let row = [];
+    for (let j = 0; j < img.width; j++) {
+      row.push(img.pixels[4*(i*img.width + j)]/255)
+    }
+    output.push(row);
+  }
+  return output;
+}
+
+function toImage(input) {
+  const inputWidth = input[0].length;
+  const inputHeight = input.length;
+  let img = createImage(inputWidth, inputHeight);
+  img.loadPixels();
+  for (let i = 0; i < inputHeight*inputWidth; i++) { 
+    const y = int(i/inputWidth);
+    const x = i%inputWidth;
+    const v = input[y][x]*255;
+    const j = i*4;
+    img.pixels[j + 0] = v;
+    img.pixels[j + 1] = v;
+    img.pixels[j + 2] = v;
+    img.pixels[j + 3] = 255;
+  }
+  img.updatePixels();
+  return img;
+}
+
+function reshape(input, width, height) {
+  let output = [];
+  for (let i = 0; i < height; i++) {
+    let row = [];
+    for (let j = 0; j < width; j++) {
+      row.push(input[(i*width + j)]);
+    }
+    output.push(row);
+  }
+  return output;
+}
+
+function resize(input, width, height, keepAR=true) {
+  let output = toImage(input);
+  if (!keepAR) {
+    output.resize(width, height);
+  } else {
+    const widthRatio = width/output.width;
+    const heightRatio = height/output.height;
+    if (widthRatio < heightRatio) {
+      output.resize(width, max(1, round(output.height*widthRatio)));
+    } else {
+      output.resize(max(1, round(output.width*heightRatio)), height);
+    }
+  }
+  return fromImage(output);
+}
+
+function blurImage(img, radius) {
+  img.filter(BLUR, radius);
+  return img;
+}
+
+function trim(input, value=0) {
+  const inputWidth = input[0].length;
+  const inputHeight = input.length;
+  let data = false;
+  let dataRows = Array(inputHeight).fill(false);
+  let dataColumns = Array(inputWidth).fill(false);
+  for (let i = 0; i < inputHeight; i++) {
+    for (let j = 0; j < inputWidth; j++) {
+      if (input[i][j] != value) {
+        data = true;
+        dataRows[i] = true;
+        dataColumns[j] = true;
+      }
+    }
+  }
+  if (!data) {
+    return input;
+  }
+  let rowStart = 0;
+  for (let i = 0; i < inputHeight; i++) {
+    if (dataRows[i]) {
+      break;
+    } else {
+      rowStart++;
+    }
+  }
+  let rowEnd = inputHeight - 1;
+  for (let i = inputHeight - 1; i >= 0; i--) {
+    if (dataRows[i]) {
+      break;
+    } else {
+      rowEnd--;
+    }
+  }
+  let colStart = 0;
+  for (let i = 0; i < inputWidth; i++) {
+    if (dataColumns[i]) {
+      break;
+    } else {
+      colStart++;
+    }
+  }
+  let colEnd = inputWidth - 1;
+  for (let i = inputWidth - 1; i >= 0; i--) {
+    if (dataColumns[i]) {
+      break;
+    } else {
+      colEnd--;
+    }
+  }
+  let output = [];
+  for (let i = rowStart; i <= rowEnd; i++) {
+    let row = [];
+    for (let j = colStart; j <= colEnd; j++) {
+      row.push(input[i][j]);
+    }
+    output.push(row);
+  }
+  return output;
+}
+
+function center(input, width, height, value=0) {
+  const inputWidth = input[0].length;
+  const inputHeight = input.length;
+  let shiftRows = int((height - inputHeight)/2);
+  let shiftCols = int((width - inputWidth)/2);
+  let rowSum = 0;
+  let colSum = 0;
+  let total = 0;
+  for (let i = 0; i < inputHeight; i++) {
+    for (let j = 0; j < inputWidth; j++) {
+      rowSum += i*input[i][j];
+      colSum += j*input[i][j];
+      total += input[i][j];
+    }
+  }
+  shiftRows += constrain(round(inputHeight/2 - rowSum/total), -shiftRows, shiftRows);
+  shiftCols += constrain(round(inputWidth/2 - colSum/total), -shiftCols, shiftCols);
+  let output = [];
+  for (let i = 0; i < height; i++) {
+    output.push(Array(width).fill(value));
+  }
+  for (let i = shiftRows; i < inputHeight + shiftRows; i++) {
+    for (let j = shiftCols; j < inputWidth + shiftCols; j++) {
+      output[i][j] = input[i - shiftRows][j - shiftCols];
+    }
+  }
+  return output;
+}
+
+function flatten(input) {
+  const inputWidth = input[0].length;
+  const inputHeight = input.length;
+  let output = []
+  for (let i = 0; i < inputHeight; i++) {
+    for (let j = 0; j < inputWidth; j++) {
+      output.push(input[i][j]);
+    }
+  }
+  return output;
 }

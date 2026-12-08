@@ -32,6 +32,7 @@ let state = {
   shownEpoch: 0,
   epochs: 0,
   layerSizes: [],
+  testSetSize: 0,
   showTestSet: true,
   mode: "dark",
   bgColor: CONSTANTS.DARK_BG_COLOR,
@@ -41,7 +42,7 @@ let state = {
   hover: false,
   scale: 1,
   code: null,
-  keyboardPress: null,
+  keyboardHeldFrame: null,
 };
 
 let info = {};
@@ -50,6 +51,7 @@ let embeddings = {ae: {}, vae: {}};
 let models = {ae: {}, vae: {}};
 let images = null
 let labels = null
+let testSetEmbeddingsGraphics = {ae: {}, vae: {}};
 
 let modeToggleSwitch = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
 let architectureToggleButton = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
@@ -114,6 +116,7 @@ async function preload_info() {
   state.prevEpoch = state.epochs;
   state.shownEpoch = state.epochs;
   state.layerSizes = info.layer_sizes;
+  state.testSetSize = info.test_set_size;
 }
 
 async function preload_embeddings(architecture, epoch) {
@@ -171,6 +174,7 @@ async function setup() {
 }
 
 function draw() {
+  checkMouse();
   checkKeyboard();
   if (state.architecture != state.prevArchitecture || state.epoch != state.prevEpoch) {
     preload_embeddings(state.architecture, state.epoch);
@@ -226,19 +230,48 @@ function mouseClicked() {
     updateEpoch(seekEpoch());
   } else if (mouseHover(testSetToggleButton)) {
     showTestSetToggle();
+  } else if (mouseHover(embeddingContainer)) {
+    updateCodeOnMousePos();
   }
 }
 
+function checkMouse() {
+  if (mouseIsPressed && mouseHover(embeddingContainer)) {
+    updateCodeOnMousePos();
+  }
+}
+
+function updateCodeOnMousePos() {
+  if ("img" in grid[state.shownArchitecture][state.shownEpoch]) {
+    const xLow = grid[state.shownArchitecture][state.shownEpoch].info.low[0];
+    const xHigh = grid[state.shownArchitecture][state.shownEpoch].info.high[0];
+    const yLow = grid[state.shownArchitecture][state.shownEpoch].info.low[1];
+    const yHigh = grid[state.shownArchitecture][state.shownEpoch].info.high[1];
+    const x = constrain(mouseX, embeddingContainer.pos.x, embeddingContainer.pos.x + embeddingContainer.size.w) - embeddingContainer.pos.x;
+    const y = constrain(mouseY, embeddingContainer.pos.y, embeddingContainer.pos.y + embeddingContainer.size.h) - embeddingContainer.pos.y;
+    const embeddingX = xLow + x/embeddingContainer.size.w*(xHigh - xLow);
+    const embeddingY = yHigh - y/embeddingContainer.size.h*(yHigh - yLow);
+    if (state.code === null || embeddingX != state.code.x || embeddingY != state.code.y) {
+      state.code = {x: embeddingX, y: embeddingY};
+      updateDecoded();
+    }
+  }
+}
+
+function updateDecoded() {
+  // TODO
+}
+
 function checkKeyboard() {
-  if (keyIsDown("ArrowRight") && (state.keyboardPress === null || (frameCount - state.keyboardPress)%10 == 0)) {
+  if (keyIsDown("ArrowRight") && (state.keyboardHeldFrame === null || (frameCount - state.keyboardHeldFrame)%10 == 0)) {
     increaseEpoch();
-    state.keyboardPress = frameCount;
-  } else if (keyIsDown("ArrowLeft") && (state.keyboardPress === null || (frameCount - state.keyboardPress)%10 == 0)) {
+    state.keyboardHeldFrame = frameCount;
+  } else if (keyIsDown("ArrowLeft") && (state.keyboardHeldFrame === null || (frameCount - state.keyboardHeldFrame)%10 == 0)) {
     decreaseEpoch();
-    state.keyboardPress = frameCount;
+    state.keyboardHeldFrame = frameCount;
   } 
   if (!keyIsDown("ArrowLeft") && !keyIsDown("ArrowRight")) {
-    state.keyboardPress = null;
+    state.keyboardHeldFrame = null;
   }
 }
 
@@ -283,20 +316,34 @@ function updateColors() {
 
 function drawEmbeddingSpace() {
   let hover = mouseHover(embeddingContainer);
-  strokeWeight(strokeSize);
-  stroke(hover ? state.highlightColor : state.baseColor);
-  noFill();
   let xLowLabel = "...";
   let xHighLabel = "...";
   let yLowLabel = "...";
   let yHighLabel = "...";
   if ("img" in grid[state.shownArchitecture][state.shownEpoch]) {
     image(grid[state.shownArchitecture][state.shownEpoch].img, embeddingContainer.pos.x, embeddingContainer.pos.y, embeddingContainer.size.w, embeddingContainer.size.h);
-    xLowLabel = grid[state.shownArchitecture][state.shownEpoch].info.low[0].toFixed(2);
-    xHighLabel = grid[state.shownArchitecture][state.shownEpoch].info.high[0].toFixed(2);
-    yLowLabel = grid[state.shownArchitecture][state.shownEpoch].info.low[1].toFixed(2);
-    yHighLabel = grid[state.shownArchitecture][state.shownEpoch].info.high[1].toFixed(2);
+    const xLow = grid[state.shownArchitecture][state.shownEpoch].info.low[0];
+    const xHigh = grid[state.shownArchitecture][state.shownEpoch].info.high[0];
+    const yLow = grid[state.shownArchitecture][state.shownEpoch].info.low[1];
+    const yHigh = grid[state.shownArchitecture][state.shownEpoch].info.high[1];
+    xLowLabel = xLow.toFixed(2);
+    xHighLabel = xHigh.toFixed(2);
+    yLowLabel = yLow.toFixed(2);
+    yHighLabel = yHigh.toFixed(2);
+    if (state.showTestSet) {
+      drawTestSet();
+    }
+    if (state.code !== null) {
+      const shownCode = {x: constrain(state.code.x, xLow, xHigh) - xLow, y: constrain(state.code.y, yLow, yHigh) - yLow}
+      strokeWeight(strokeSize);
+      stroke(state.bgColor);
+      fill(255*sin(frameCount/10), 255 - 255*sin(frameCount/10), 255 - 255*sin(frameCount/10))
+      ellipse(embeddingContainer.pos.x + shownCode.x/(xHigh - xLow)*embeddingContainer.size.w, embeddingContainer.pos.y + (1 - shownCode.y/(yHigh - yLow))*embeddingContainer.size.h, state.scale/1.75);
+    }
   }
+  strokeWeight(strokeSize);
+  stroke(hover ? state.highlightColor : state.baseColor);
+  noFill();
   rect(embeddingContainer.pos.x, embeddingContainer.pos.y, embeddingContainer.size.w, embeddingContainer.size.h);
   noStroke();
   textStyle("bold");
@@ -315,6 +362,51 @@ function drawEmbeddingSpace() {
   translate(embeddingContainer.size.h + 0.2*state.scale, 0)
   text(yHighLabel, 0, 0);
   pop();
+}
+
+function drawTestSet() {
+  if (state.shownEpoch in embeddings[state.shownArchitecture] && "img" in grid[state.shownArchitecture][state.shownEpoch]) {
+    if (state.shownEpoch in testSetEmbeddingsGraphics[state.shownArchitecture]) {
+      image(testSetEmbeddingsGraphics[state.shownArchitecture][state.shownEpoch], embeddingContainer.pos.x, embeddingContainer.pos.y, embeddingContainer.size.w, embeddingContainer.size.h);
+    } else {
+      let g = createGraphics(embeddingContainer.size.w, embeddingContainer.size.h);
+      let labelCums = {};
+      const xLow = grid[state.shownArchitecture][state.shownEpoch].info.low[0];
+      const xHigh = grid[state.shownArchitecture][state.shownEpoch].info.high[0];
+      const yLow = grid[state.shownArchitecture][state.shownEpoch].info.low[1];
+      const yHigh = grid[state.shownArchitecture][state.shownEpoch].info.high[1];
+      for (let i = 0; i < state.testSetSize*2; i += 2) {
+        const j = int(i/2);
+        const label = labels[j];
+        if (!(label in labelCums)) {
+          labelCums[label] = {sum: {x: 0, y: 0}, count: 0};
+        }
+        const embeddingX = embeddings[state.shownArchitecture][state.shownEpoch][i];
+        const embeddingY = embeddings[state.shownArchitecture][state.shownEpoch][i + 1];
+        const x = (embeddingX - xLow)/(xHigh - xLow)*embeddingContainer.size.w;
+        const y = (1 - (embeddingY - yLow)/(yHigh - yLow))*embeddingContainer.size.h;
+        g.stroke(CONSTANTS.PALETTE[label]);
+        g.strokeWeight(strokeSize);
+        g.point(x, y);
+        labelCums[label].sum.x += embeddingX;
+        labelCums[label].sum.y += embeddingY;
+        labelCums[label].count++;
+      }
+      for (const [label, cums] of Object.entries(labelCums)) {
+        const center = {x: cums.sum.x/cums.count, y: cums.sum.y/cums.count};
+        g.stroke(CONSTANTS.DARK_BG_COLOR);
+        g.strokeWeight(1.5*strokeSize);
+        g.textStyle("bold");
+        g.fill(CONSTANTS.PALETTE[label]);
+        g.textSize(1.5*fontSize);
+        g.textAlign("center", "center");
+        const x = (center.x - xLow)/(xHigh - xLow)*embeddingContainer.size.w;
+        const y = (1 - (center.y - yLow)/(yHigh - yLow))*embeddingContainer.size.h;
+        g.text(label, x, y);
+      } 
+      testSetEmbeddingsGraphics[state.shownArchitecture][state.shownEpoch] = g;
+    }
+  }
 }
 
 function drawClosest() {

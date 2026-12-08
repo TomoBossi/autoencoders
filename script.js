@@ -43,6 +43,9 @@ let state = {
   scale: 1,
   code: null,
   keyboardHeldFrame: null,
+  closest: null,
+  decoded: null,
+  encoded: null,
 };
 
 let info = {};
@@ -93,6 +96,7 @@ async function preload_model(architecture, epoch) {
         weight: [],
         bias: [],
       },
+      ready: false,
     }
     for (let half of ["encoder", "decoder"]) {
       for (let i = 0; i < 2*state.layerSizes.length; i += 2) {
@@ -106,6 +110,7 @@ async function preload_model(architecture, epoch) {
         models[architecture][epoch][half][parameterType] = await Promise.all(models[architecture][epoch][half][parameterType]);
       }
     }
+    models[architecture][epoch].ready = true;
   }
 }
 
@@ -183,6 +188,11 @@ function draw() {
     state.shownEpoch = state.epoch;
     state.prevArchitecture = state.architecture;
     state.prevEpoch = state.epoch;
+    // TODO flag pending update and update these on following frames as embeddings, grids, and models finish loading
+    state.code = null;
+    state.closest = null;
+    state.decoded = null;
+    state.encoded = null;
   }
   cursor("");
   state.hover = false;
@@ -254,19 +264,45 @@ function updateCodeOnMousePos() {
     if (state.code === null || embeddingX != state.code.x || embeddingY != state.code.y) {
       state.code = {x: embeddingX, y: embeddingY};
       updateDecoded();
+      updateClosest();
     }
   }
 }
 
-function updateDecoded() {
-  // TODO
+function updateClosest() {
+  if (state.code !== null && state.shownEpoch in embeddings[state.shownArchitecture]) {
+    let iClosest = 0;
+    let dClosest = null;
+    for (let i = 0; i < state.testSetSize*2; i += 2) {
+      const j = int(i/2);
+      const embeddingX = embeddings[state.shownArchitecture][state.shownEpoch][i];
+      const embeddingY = embeddings[state.shownArchitecture][state.shownEpoch][i + 1];
+      const d = sq(state.code.x - embeddingX) + sq(state.code.y - embeddingY)
+      if (dClosest === null || d < dClosest) {
+        dClosest = d;
+        iClosest = j;
+      }
+    }
+    let img = createImage(28, 28);
+    img.loadPixels();
+    for (let i = 0; i < 28*28; i++) { 
+      const v = images[28*28*iClosest + i]
+      const j = i*4;
+      img.pixels[j + 0] = v; 
+      img.pixels[j + 1] = v;
+      img.pixels[j + 2] = v;
+      img.pixels[j + 3] = 255;
+    }
+    img.updatePixels();
+    state.closest = img;
+  }
 }
 
 function checkKeyboard() {
-  if (keyIsDown("ArrowRight") && (state.keyboardHeldFrame === null || (frameCount - state.keyboardHeldFrame)%10 == 0)) {
+  if (keyIsDown("ArrowRight") && (state.keyboardHeldFrame === null || (frameCount - state.keyboardHeldFrame)%3 == 0)) {
     increaseEpoch();
     state.keyboardHeldFrame = frameCount;
-  } else if (keyIsDown("ArrowLeft") && (state.keyboardHeldFrame === null || (frameCount - state.keyboardHeldFrame)%10 == 0)) {
+  } else if (keyIsDown("ArrowLeft") && (state.keyboardHeldFrame === null || (frameCount - state.keyboardHeldFrame)%3 == 0)) {
     decreaseEpoch();
     state.keyboardHeldFrame = frameCount;
   } 
@@ -312,6 +348,93 @@ function updateColors() {
   state.highlightColor = state.mode == "dark" ? CONSTANTS.DARK_HIGHLIGHT_COLOR : CONSTANTS.LIGHT_HIGHLIGHT_COLOR;
   state.focusColor = state.mode == "dark" ? CONSTANTS.DARK_FOCUS_COLOR : CONSTANTS.LIGHT_FOCUS_COLOR;
   document.body.style.backgroundColor = `rgb(${state.bgColor},${state.bgColor},${state.bgColor})`;
+}
+
+function sigmoid(x) {
+  return 1/(1 + exp(-x));
+}
+
+function silu(x) {
+  return x*sigmoid(x);
+}
+
+function forward(model, input, lastActivationFunction) {
+  const weights = model.weight;
+  const biases = model.bias;
+  for (let i = 0; i < weights.length; i++) {
+    const layerWeights = weights[i];
+    const layerBiases = biases[i];
+    input = layerForward(input, layerWeights, layerBiases, i < weights.length - 1 ? silu : lastActivationFunction);
+  }
+  return input;
+}
+
+function layerForward(input, weights, biases, activationFunction) {
+  let output = [...biases];
+  for (let i = 0; i < input.length; i++) {
+    for (let j = 0; j < output.length; j++) {
+      output[j] += weights[j*input.length + i]*input[i]
+    }
+  }
+  return activate(output, activationFunction);
+}
+
+function activate(output, activationFunction) {
+  let activatedOutput = [];
+  for (let v of output) {
+    activatedOutput.push(activationFunction(v));
+  }
+  return activatedOutput;
+}
+
+function decode(input) {
+  if (state.shownEpoch in models[state.shownArchitecture]) {
+    if (models[state.shownArchitecture][state.shownEpoch].ready) {
+      return forward(models[state.shownArchitecture][state.shownEpoch].decoder, input, sigmoid);
+    }
+  } else {
+    preload_model(state.shownArchitecture, state.shownEpoch);
+  }
+}
+
+function encode(input) {
+  if (state.shownEpoch in models[state.shownArchitecture]) {
+    if (models[state.shownArchitecture][state.shownEpoch].ready) {
+      let output = forward(models[state.shownArchitecture][state.shownEpoch].encoder, input, (x => x));
+      if (state.shownArchitecture == "vae") {
+        output = output.slice(0, 2);
+      }
+      return output;
+    }
+  } else {
+    preload_model(state.shownArchitecture, state.shownEpoch);
+  }
+}
+
+function updateDecoded() {
+  const decoded = decode([state.code.x, state.code.y])
+  if (decoded) {
+    let img = createImage(28, 28);
+    img.loadPixels();
+    for (let i = 0; i < 28*28; i++) { 
+      const v = decoded[i]*255;
+      const j = i*4;
+      img.pixels[j + 0] = v; 
+      img.pixels[j + 1] = v;
+      img.pixels[j + 2] = v;
+      img.pixels[j + 3] = 255;
+    }
+    img.updatePixels();
+    state.decoded = img;
+  };
+}
+
+function updateEncoded() {
+  const encoded = encode(state.encoded);
+  if (!encoded) {
+    state.code.x = encoded[0];
+    state.code.y = encoded[1];
+  };
 }
 
 function drawEmbeddingSpace() {
@@ -410,6 +533,9 @@ function drawTestSet() {
 }
 
 function drawClosest() {
+  if (state.code !== null && state.closest !== null) {
+    image(state.closest, closestContainer.pos.x, closestContainer.pos.y, closestContainer.size.w, closestContainer.size.h);
+  }
   strokeWeight(strokeSize);
   stroke(state.baseColor);
   noFill();
@@ -434,9 +560,17 @@ function drawEncoded() {
   textSize(fontSize);
   textAlign("left", "center");
   text("INPUT", encodedContainer.pos.x - 0.2*state.scale, encodedContainer.pos.y - 2*state.scale);
+  textSize(fontSize/1.5);
+  text("L DRAW", encodedContainer.pos.x - 0.15*state.scale, encodedContainer.pos.y + encodedContainer.size.h + state.scale/1.5);
+  textAlign("right", "center");
+  text("R ERASE", encodedContainer.pos.x + encodedContainer.size.w + 0.15*state.scale, encodedContainer.pos.y + encodedContainer.size.h + state.scale/1.5);
+
 }
 
 function drawDecoded() {
+  if (state.code !== null && state.decoded !== null) {
+    image(state.decoded, decodedContainer.pos.x, decodedContainer.pos.y, decodedContainer.size.w, decodedContainer.size.h);
+  }
   strokeWeight(strokeSize);
   stroke(state.baseColor);
   noFill();

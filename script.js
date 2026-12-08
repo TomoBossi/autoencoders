@@ -57,6 +57,9 @@ let models = {ae: {}, vae: {}};
 let images = null
 let labels = null
 let testSetEmbeddingsGraphics = {ae: {}, vae: {}};
+let trainLoss = {ae: [], vae: []};
+let testLoss = {ae: [], vae: []};
+let acc = {ae: [], vae: []};
 
 let modeToggleSwitch = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
 let architectureToggleButton = {pos: {x: 0, y: 0}, size: {w: 0, h: 0}};
@@ -124,6 +127,9 @@ async function preload_info() {
   state.shownEpoch = state.epochs;
   state.layerSizes = info.layer_sizes;
   state.testSetSize = info.test_set_size;
+  trainLoss = {ae: info.ae.train_loss_history, vae: info.vae.train_loss_history};
+  testLoss = {ae: info.ae.test_loss_history, vae: info.vae.test_loss_history};
+  acc = {ae: info.ae.knn_accuracy_history, vae: info.vae.knn_accuracy_history};
 }
 
 async function preload_embeddings(architecture, epoch) {
@@ -173,7 +179,7 @@ async function setup() {
   decodedContainer = {pos: {x: 35.25*state.scale, y: 16*state.scale}, size: {w: 19*state.scale, h: 19*state.scale}};
   encodedContainer = {pos: {x: 45.25*state.scale, y: 4*state.scale}, size: {w: 9*state.scale, h: 9*state.scale}};
   closestContainer = {pos: {x: 35.25*state.scale, y: 4*state.scale}, size: {w: 9*state.scale, h: 9*state.scale}};
-  epochSliderContainer = {pos: {x: width - 13.1*state.scale, y: 1.5*state.scale}, size: {w: 9*state.scale, h: state.scale}};
+  epochSliderContainer = {pos: {x: width - 16.2*state.scale, y: 1.5*state.scale}, size: {w: 13*state.scale, h: state.scale}};
   epochSliderStepSize = epochSliderContainer.size.w/state.epochs;
 
   fontSize = state.scale;
@@ -263,6 +269,7 @@ function checkMouse() {
         paintEncoded();
       }
     }
+    // TODO allow dragging the epoch slider
   }
 }
 
@@ -692,17 +699,122 @@ function drawDecoded() {
 }
 
 function drawLossPlot() {
+  const startX = epochSliderContainer.pos.x;
+  const endX = startX + epochSliderContainer.size.w;
+  const startY = lossPlotContainer.pos.y + 4*state.scale;
+  const endY = lossPlotContainer.pos.y + 13*state.scale;
+  const lowestLoss = min(min(trainLoss[state.shownArchitecture]), min(testLoss[state.shownArchitecture]));
+  const highestLoss = max(max(trainLoss[state.shownArchitecture]), max(testLoss[state.shownArchitecture]));
   strokeWeight(strokeSize);
   stroke(state.baseColor);
   noFill();
   rect(lossPlotContainer.pos.x, lossPlotContainer.pos.y, lossPlotContainer.size.w, lossPlotContainer.size.h);
+  line(lossPlotContainer.pos.x + 4*state.scale, lossPlotContainer.pos.y + 3*state.scale, lossPlotContainer.pos.x + 4*state.scale, lossPlotContainer.pos.y + 14*state.scale);
+  line(lossPlotContainer.pos.x + 4*state.scale, lossPlotContainer.pos.y + 14*state.scale, lossPlotContainer.pos.x + 19*state.scale, lossPlotContainer.pos.y + 14*state.scale);
+  noStroke();
+  textStyle("bold");
+  fill(state.highlightColor);
+  textSize(fontSize);
+  textAlign("center", "center");
+  text(state.architecture == "ae" ? "BCE LOSS" : "BCE + KL LOSS", lossPlotContainer.pos.x + lossPlotContainer.size.w/2, lossPlotContainer.pos.y + 1.5*state.scale);
+  textSize(fontSize/1.5);
+  text("EPOCH", lossPlotContainer.pos.x + lossPlotContainer.size.w/2, lossPlotContainer.pos.y + 14.75*state.scale);
+  text("0", startX, lossPlotContainer.pos.y + 14.75*state.scale);
+  text(state.epochs, endX, lossPlotContainer.pos.y + 14.75*state.scale);
+  strokeWeight(strokeSize/2);
+  stroke(state.baseColor);
+  line(startX, lossPlotContainer.pos.y + 14*state.scale, startX, lossPlotContainer.pos.y + 14.25*state.scale);
+  line(endX, lossPlotContainer.pos.y + 14*state.scale, endX, lossPlotContainer.pos.y + 14.25*state.scale);
+  line(lossPlotContainer.pos.x + 4*state.scale, startY, lossPlotContainer.pos.x + 3.75*state.scale, startY);
+  line(lossPlotContainer.pos.x + 4*state.scale, endY, lossPlotContainer.pos.x + 3.75*state.scale, endY);
+  line(epochSliderContainer.pos.x + epochSliderStepSize*state.epoch, startY, epochSliderContainer.pos.x + epochSliderStepSize*state.epoch, endY);
+  push();
+  noStroke();
+  translate(lossPlotContainer.pos.x + 3.25*state.scale, lossPlotContainer.pos.y + 8.5*state.scale);
+  rotate(3*PI/2);
+  text("LOSS", 0, 0);
+  text(round(highestLoss), 4.5*state.scale, 0);
+  text(round(lowestLoss), -4.5*state.scale, 0);
+  pop();
+  noStroke();
+  fill(state.bgColor);
+  rect(lossPlotContainer.pos.x + 19*state.scale - 2.275*state.scale, lossPlotContainer.pos.y + 3*state.scale, 2.275*state.scale, 1.5*state.scale);
+  textAlign("right", "top");
+  fill(CONSTANTS.PALETTE[0]);
+  text("TRAIN", lossPlotContainer.pos.x + 19*state.scale, lossPlotContainer.pos.y + 3*state.scale);
+  fill(CONSTANTS.PALETTE[1]);
+  text("TEST", lossPlotContainer.pos.x + 19*state.scale, lossPlotContainer.pos.y + 3.75*state.scale);
+  for (let i = 0; i < state.epochs; i++) {
+    const fromTrain = mapToPixel(i, trainLoss[state.shownArchitecture][i], 0, state.epochs, lowestLoss, highestLoss, startX, endX, startY, endY);
+    const toTrain = mapToPixel(i + 1, trainLoss[state.shownArchitecture][i + 1], 0, state.epochs, lowestLoss, highestLoss, startX, endX, startY, endY);
+    stroke(CONSTANTS.PALETTE[0]);
+    line(fromTrain.x, fromTrain.y, toTrain.x, toTrain.y);
+    const fromTest = mapToPixel(i, testLoss[state.shownArchitecture][i], 0, state.epochs, lowestLoss, highestLoss, startX, endX, startY, endY);
+    const toTest = mapToPixel(i + 1, testLoss[state.shownArchitecture][i + 1], 0, state.epochs, lowestLoss, highestLoss, startX, endX, startY, endY);
+    stroke(CONSTANTS.PALETTE[1]);
+    line(fromTest.x, fromTest.y, toTest.x, toTest.y);
+  }
+  stroke(state.bgColor);
+  fill(CONSTANTS.PALETTE[0]);
+  const currentTrain = mapToPixel(state.shownEpoch, trainLoss[state.shownArchitecture][state.shownEpoch], 0, state.epochs, lowestLoss, highestLoss, startX, endX, startY, endY);
+  ellipse(currentTrain.x, currentTrain.y, state.scale/2);
+  fill(CONSTANTS.PALETTE[1]);
+  const currentTest = mapToPixel(state.shownEpoch, testLoss[state.shownArchitecture][state.shownEpoch], 0, state.epochs, lowestLoss, highestLoss, startX, endX, startY, endY);
+  ellipse(currentTest.x, currentTest.y, state.scale/2);
 }
 
 function drawAccPlot() {
+  const startX = epochSliderContainer.pos.x;
+  const endX = startX + epochSliderContainer.size.w;
+  const startY = accPlotContainer.pos.y + 4*state.scale;
+  const endY = accPlotContainer.pos.y + 9*state.scale;
+  const lowestAcc = min(acc[state.shownArchitecture]);
+  const highestAcc = max(acc[state.shownArchitecture]);
   strokeWeight(strokeSize);
   stroke(state.baseColor);
   noFill();
   rect(accPlotContainer.pos.x, accPlotContainer.pos.y, accPlotContainer.size.w, accPlotContainer.size.h);
+  line(accPlotContainer.pos.x + 4*state.scale, accPlotContainer.pos.y + 3*state.scale, accPlotContainer.pos.x + 4*state.scale, accPlotContainer.pos.y + 10*state.scale);
+  line(accPlotContainer.pos.x + 4*state.scale, accPlotContainer.pos.y + 10*state.scale, accPlotContainer.pos.x + 19*state.scale, accPlotContainer.pos.y + 10*state.scale);
+  noStroke();
+  textStyle("bold");
+  fill(state.highlightColor);
+  textSize(fontSize);
+  textAlign("center", "center");
+  text("KNN ACCURACY", accPlotContainer.pos.x + accPlotContainer.size.w/2, accPlotContainer.pos.y + 1.5*state.scale);
+  textSize(fontSize/1.5);
+  text("EPOCH", accPlotContainer.pos.x + accPlotContainer.size.w/2, accPlotContainer.pos.y + 10.75*state.scale);
+  text("0", startX, accPlotContainer.pos.y + 10.75*state.scale);
+  text(state.epochs, endX, accPlotContainer.pos.y + 10.75*state.scale);
+  strokeWeight(strokeSize/2);
+  stroke(state.baseColor);
+  line(startX, accPlotContainer.pos.y + 10*state.scale, startX, accPlotContainer.pos.y + 10.25*state.scale);
+  line(endX, accPlotContainer.pos.y + 10*state.scale, endX, accPlotContainer.pos.y + 10.25*state.scale);
+  line(accPlotContainer.pos.x + 4*state.scale, startY, accPlotContainer.pos.x + 3.75*state.scale, startY);
+  line(accPlotContainer.pos.x + 4*state.scale, endY, accPlotContainer.pos.x + 3.75*state.scale, endY);
+  line(epochSliderContainer.pos.x + epochSliderStepSize*state.epoch, startY, epochSliderContainer.pos.x + epochSliderStepSize*state.epoch, endY);
+  push();
+  noStroke();
+  translate(accPlotContainer.pos.x + 3.25*state.scale, accPlotContainer.pos.y + 6.5*state.scale);
+  rotate(3*PI/2);
+  text("ACC", 0, 0);
+  text(highestAcc.toFixed(2), 2.5*state.scale, 0);
+  text(lowestAcc.toFixed(2), -2.5*state.scale, 0);
+  pop();
+  stroke(CONSTANTS.PALETTE[2]);
+  for (let i = 0; i < state.epochs; i++) {
+    const from = mapToPixel(i, acc[state.shownArchitecture][i], 0, state.epochs, lowestAcc, highestAcc, startX, endX, startY, endY);
+    const to = mapToPixel(i + 1, acc[state.shownArchitecture][i + 1], 0, state.epochs, lowestAcc, highestAcc, startX, endX, startY, endY);
+    line(from.x, from.y, to.x, to.y);
+  }
+  stroke(state.bgColor);
+  fill(CONSTANTS.PALETTE[2]);
+  const current = mapToPixel(state.shownEpoch, acc[state.shownArchitecture][state.shownEpoch], 0, state.epochs, lowestAcc, highestAcc, startX, endX, startY, endY);
+  ellipse(current.x, current.y, state.scale/2);
+}
+
+function mapToPixel(x, y, lowX, highX, lowY, highY, startX, endX, startY, endY) {
+  return {x: startX + (endX - startX)*(x - lowX)/(highX - lowX), y: endY - (endY - startY)*(y - lowY)/(highY - lowY)};
 }
 
 function drawEpochSlider() {
@@ -718,7 +830,7 @@ function drawEpochSlider() {
   fill(state.highlightColor);
   textSize(fontSize);
   textAlign("right", "center");
-  text(`EPOCH ${String(state.epoch).padStart(String(state.epochs).length, "0")} / ${state.epochs}`, epochSliderContainer.pos.x - state.scale, epochSliderContainer.pos.y + epochSliderContainer.size.h/2);
+  text(`EPOCH ${String(state.epoch).padStart(String(state.epochs).length, "0")}`, epochSliderContainer.pos.x - state.scale, epochSliderContainer.pos.y + epochSliderContainer.size.h/2);
 }
 
 function drawButton(button, label) {

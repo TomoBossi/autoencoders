@@ -6,22 +6,21 @@
   font-size: 100%;
   line-height: 100%;
   font: inherit;
-  vertical-align: baseline;
 }
 section {
   display: block;
 }
 /* CSS Reset end */
 
-html, body {
-  margin: 0;
-  padding: 0;
+body {
+  display: flex;
+  min-height: 100vh;
+}
+
+main {
+  margin-block: auto;
 }
 
 canvas {
   display: block;
-  position: absolute;
-  height: auto;
-  inset: 0;
-  z-index: -1;
 }
